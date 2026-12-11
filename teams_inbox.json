@@ -1,0 +1,32 @@
+[
+    {
+        "message_id": "MSG-001",
+        "sender": "Ramesh Patil",
+        "timestamp": "2026-12-11T09:20:00",
+        "text": "Morning team, JOB-101 production is done and entry is saved in system."
+    },
+    {
+        "message_id": "MSG-002",
+        "sender": "Sneha Kulkarni",
+        "timestamp": "2026-12-11T09:25:00",
+        "text": "JOB-102 is done from floor side!"
+    },
+    {
+        "message_id": "MSG-003",
+        "sender": "Sneha Kulkarni",
+        "timestamp": "2026-12-11T09:30:00",
+        "text": "Reminder: JOB-102 is done, please close it."
+    },
+    {
+        "message_id": "MSG-004",
+        "sender": "Vikram Desai",
+        "timestamp": "2026-12-11T07:00:00",
+        "text": "Completed JOB-103 earlier today."
+    },
+    {
+        "message_id": "MSG-005",
+        "sender": "Amit Joshi",
+        "timestamp": "2026-12-11T09:40:00",
+        "text": "Hey, finished either JOB-104 or JOB-105 on line 2, done!"
+    }
+]

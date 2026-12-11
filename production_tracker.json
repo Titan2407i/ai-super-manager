@@ -1,0 +1,41 @@
+{
+    "tracker_online": true,
+    "jobs": {
+        "JOB-101": {
+            "job_id": "JOB-101",
+            "product": "HDPE Woven Bags - 50kg",
+            "assigned_supervisor": "Ramesh Patil",
+            "supervisor_email": "ramesh.patil@example.com",
+            "status": "SAVED",
+            "record_id": "ERP-REC-8801",
+            "saved_at": "2026-12-11T09:15:00"
+        },
+        "JOB-102": {
+            "job_id": "JOB-102",
+            "product": "PP Laminated Rolls",
+            "assigned_supervisor": "Sneha Kulkarni",
+            "supervisor_email": "sneha.kulkarni@example.com",
+            "status": "IN_PROGRESS",
+            "record_id": null,
+            "saved_at": null
+        },
+        "JOB-103": {
+            "job_id": "JOB-103",
+            "product": "BOPP Printed Pouches",
+            "assigned_supervisor": "Vikram Desai",
+            "supervisor_email": "vikram.desai@example.com",
+            "status": "IN_PROGRESS",
+            "record_id": null,
+            "saved_at": null
+        },
+        "JOB-104": {
+            "job_id": "JOB-104",
+            "product": "LDPE Liner Sheets",
+            "assigned_supervisor": "Amit Joshi",
+            "supervisor_email": "amit.joshi@example.com",
+            "status": "IN_PROGRESS",
+            "record_id": null,
+            "saved_at": null
+        }
+    }
+}
