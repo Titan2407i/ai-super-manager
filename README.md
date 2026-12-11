@@ -69,3 +69,7 @@ REVIEW-MSG-005 | Status: PENDING_REVIEW      | Followups: 0 | Tickets: 0 (None) 
 
 Total Teams Follow-ups Sent: 2 (Expected: 2 -> JOB-102, JOB-103)
 Total Escalation Tickets Created: 1 (Expected: 1 -> JOB-103)
+
+## 5-Minute Walkthrough Demo
+
+[Watch the 5-Minute End-to-End Demo Video (Google Drive)](https://drive.google.com/file/d/1F4AAVoPXZxqSKsnSJErs3uJb4mP7g77w/view?usp=sharing)
