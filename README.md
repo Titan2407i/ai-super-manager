@@ -73,3 +73,13 @@ Total Escalation Tickets Created: 1 (Expected: 1 -> JOB-103)
 ## 5-Minute Walkthrough Demo
 
 [Watch the 5-Minute End-to-End Demo Video (Google Drive)](https://drive.google.com/file/d/1F4AAVoPXZxqSKsnSJErs3uJb4mP7g77w/view?usp=sharing)
+
+## Crash-Recovery & Focused Retest
+
+To handle **crash-before-commit** scenarios (where the process terminates after a mock service save and before the SQLite state commit), `super_manager.py` now enforces:
+- **Mock-layer `idempotency_key` deduplication:** `followup:{job_id}` and `ticket:{job_id}` prevent duplicate reminders/tickets even on abrupt crashes and replays (toggleable via `duplicate_protection`).
+- **Strict proof verification:** Rejects stale/old proof and quantity mismatches (e.g., `30` vs. expected `120`), pauses uncertain lookups (`PENDING_REVIEW`), closes verified jobs only once, and leaves unrelated jobs unchanged.
+
+### Run Focused Retest
+```bash
+python retest_suite.py
