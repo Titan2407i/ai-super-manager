@@ -5,7 +5,7 @@ import sqlite3
 import urllib.request
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 
 def _load_dotenv(env_path: str = ".env"):
@@ -64,7 +64,10 @@ class AIInterpreter:
             m["name"].replace("models/", "")
             for m in data.get("models", [])
             if "generateContent" in m.get("supportedGenerationMethods", [])
-            and not any(skip in m["name"] for skip in ["tts", "image", "transcribe", "robotics", "computer-use", "lyria", "deep-research"])
+            and not any(
+                skip in m["name"]
+                for skip in ["tts", "image", "transcribe", "robotics", "computer-use", "lyria", "deep-research"]
+            )
         ]
 
         priority_terms = ["flash-latest", "3-flash", "3.1-flash", "2.5-flash", "gemma-4", "flash"]
@@ -123,7 +126,7 @@ class AIInterpreter:
         return {
             "job_ids": unique_jobs,
             "claimed_done": claimed_done,
-            "is_ambiguous": is_ambiguous
+            "is_ambiguous": is_ambiguous,
         }
 
 
@@ -165,14 +168,14 @@ class StateStore:
     def mark_message_processed(self, message_id: str):
         self.conn.execute(
             "INSERT OR IGNORE INTO processed_messages (message_id, processed_at) VALUES (?, ?)",
-            (message_id, datetime.now().isoformat())
+            (message_id, datetime.now().isoformat()),
         )
         self.conn.commit()
 
     def get_job_state(self, job_id: str) -> dict:
         cur = self.conn.execute(
             "SELECT job_id, status, followup_sent, ticket_created, ticket_id, first_claim_ts, notes FROM job_states WHERE job_id = ?",
-            (job_id,)
+            (job_id,),
         )
         row = cur.fetchone()
         if not row:
@@ -183,7 +186,7 @@ class StateStore:
                 "ticket_created": 0,
                 "ticket_id": None,
                 "first_claim_ts": None,
-                "notes": ""
+                "notes": "",
             }
         return {
             "job_id": row[0],
@@ -192,11 +195,12 @@ class StateStore:
             "ticket_created": row[3],
             "ticket_id": row[4],
             "first_claim_ts": row[5],
-            "notes": row[6]
+            "notes": row[6],
         }
 
     def save_job_state(self, state: dict):
-        self.conn.execute("""
+        self.conn.execute(
+            """
             INSERT INTO job_states (job_id, status, followup_sent, ticket_created, ticket_id, first_claim_ts, notes)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(job_id) DO UPDATE SET
@@ -206,15 +210,17 @@ class StateStore:
                 ticket_id = excluded.ticket_id,
                 first_claim_ts = excluded.first_claim_ts,
                 notes = excluded.notes
-        """, (
-            state["job_id"],
-            state["status"],
-            state["followup_sent"],
-            state["ticket_created"],
-            state["ticket_id"],
-            state["first_claim_ts"],
-            state["notes"]
-        ))
+            """,
+            (
+                state["job_id"],
+                state["status"],
+                state["followup_sent"],
+                state["ticket_created"],
+                state["ticket_id"],
+                state["first_claim_ts"],
+                state["notes"],
+            ),
+        )
         self.conn.commit()
 
     def all_job_states(self):
@@ -230,16 +236,19 @@ class SuperManagerAgent:
         outbox_file: str = "mock_teams_outbox.json",
         tickets_file: str = "mock_tickets.json",
         db_path: str = "super_manager.db",
-        deadline_minutes: int = 60
+        deadline_minutes: int = 60,
+        duplicate_protection: bool = True,
     ):
         self.tracker_file = Path(tracker_file)
         self.outbox_file = Path(outbox_file)
         self.tickets_file = Path(tickets_file)
         self.deadline_minutes = deadline_minutes
+        self.duplicate_protection = duplicate_protection
         self.ai = AIInterpreter()
         self.store = StateStore(db_path)
 
         for f in [self.outbox_file, self.tickets_file]:
+            f.parent.mkdir(parents=True, exist_ok=True)
             if not f.exists():
                 f.write_text(json.dumps([], indent=2))
 
@@ -251,34 +260,102 @@ class SuperManagerAgent:
             return None
         return data.get("jobs", {})
 
-    def _send_teams_followup(self, supervisor: str, job_id: str, reason: str):
+    def _send_teams_followup(self, supervisor: str, job_id: str, reason: str, crash_after_save: bool = False):
         outbox = json.loads(self.outbox_file.read_text())
+        idem_key = f"followup:{job_id}"
+
+        # Mock-service-side idempotency check protects against crash-before-commit
+        if self.duplicate_protection:
+            existing = next((item for item in outbox if item.get("idempotency_key") == idem_key), None)
+            if existing is not None:
+                print(f"  -> [IDEMPOTENCY GUARD] Reminder already saved for {job_id} ({idem_key}); skipped duplicate.")
+                return existing
+
         msg = {
+            "idempotency_key": idem_key,
             "sent_at": datetime.now().isoformat(),
             "to": supervisor,
             "job_id": job_id,
-            "message": f"Hi {supervisor}, you marked {job_id} as done, but no saved ERP/tracker record was found yet. Please upload proof or save the record so we can close the job. ({reason})"
+            "message": (
+                f"Hi {supervisor}, you marked {job_id} as done, but no saved ERP/tracker record was found yet. "
+                f"Please upload proof or save the record so we can close the job. ({reason})"
+            ),
         }
         outbox.append(msg)
         self.outbox_file.write_text(json.dumps(outbox, indent=2))
-        print(f"  -> [TEAMS FOLLOW-UP SENT] To: {supervisor} | Job: {job_id}")
+        print(f"  -> [TEAMS FOLLOW-UP SENT] To: {supervisor} | Job: {job_id} | Key: {idem_key}")
 
-    def _create_ticket(self, supervisor: str, job_id: str) -> str:
+        if crash_after_save:
+            # Simulates an abrupt process crash immediately after mock save, before SQLite commit
+            os._exit(99)
+        return msg
+
+    def _create_ticket(self, supervisor: str, job_id: str, crash_after_save: bool = False) -> str:
         tickets = json.loads(self.tickets_file.read_text())
+        idem_key = f"ticket:{job_id}"
+
+        # Mock-service-side idempotency check protects against crash-before-commit
+        if self.duplicate_protection:
+            existing = next((item for item in tickets if item.get("idempotency_key") == idem_key), None)
+            if existing is not None:
+                print(
+                    f"  -> [IDEMPOTENCY GUARD] Ticket {existing['ticket_id']} already saved for {job_id} ({idem_key}); skipped duplicate."
+                )
+                return existing["ticket_id"]
+
         ticket_id = f"TKT-{1000 + len(tickets) + 1}"
         tickets.append({
+            "idempotency_key": idem_key,
             "ticket_id": ticket_id,
             "created_at": datetime.now().isoformat(),
             "assigned_to": supervisor,
             "job_id": job_id,
             "priority": "HIGH",
-            "summary": f"Missing saved production proof for {job_id} past {self.deadline_minutes}m deadline."
+            "summary": f"Missing saved production proof for {job_id} past {self.deadline_minutes}m deadline.",
         })
         self.tickets_file.write_text(json.dumps(tickets, indent=2))
-        print(f"  -> [TICKET CREATED] {ticket_id} assigned to {supervisor} for {job_id}")
+        print(f"  -> [TICKET CREATED] {ticket_id} assigned to {supervisor} for {job_id} | Key: {idem_key}")
+
+        if crash_after_save:
+            # Simulates an abrupt process crash immediately after mock save, before SQLite commit
+            os._exit(99)
         return ticket_id
 
-    def process_message(self, msg: dict, current_time: Optional[datetime] = None):
+    def _verify_proof(self, job_id: str, job_record: dict) -> Tuple[str, str]:
+        """
+        Strict deterministic proof verification.
+        Returns (decision, reason):
+          - "CLOSED"         : valid SAVED record, fresh, exact job & quantity match
+          - "PENDING_REVIEW" : uncertain lookup (pause action)
+          - "OPEN"           : missing, stale/old proof, or quantity mismatch
+        """
+        if job_record.get("uncertain") is True:
+            return "PENDING_REVIEW", "Uncertain lookup; action paused for review."
+
+        if job_record.get("proof_job_id") and job_record.get("proof_job_id") != job_id:
+            return "OPEN", f"Proof job ID mismatch ({job_record.get('proof_job_id')} != {job_id}); left open."
+
+        if job_record.get("status") != "SAVED" or not job_record.get("record_id"):
+            return "OPEN", f"Tracker status is still {job_record.get('status')}."
+
+        if "is_fresh" in job_record and job_record.get("is_fresh") is not True:
+            return "OPEN", "Stale/old proof rejected; left open."
+
+        if "expected_qty" in job_record or "quantity" in job_record:
+            expected_qty = job_record.get("expected_qty")
+            actual_qty = job_record.get("quantity")
+            if expected_qty is not None and actual_qty != expected_qty:
+                return "OPEN", f"Quantity mismatch ({actual_qty} != {expected_qty}); left open."
+
+        return "CLOSED", f"Verified saved record {job_record['record_id']}."
+
+    def process_message(
+        self,
+        msg: dict,
+        current_time: Optional[datetime] = None,
+        crash_on_followup: bool = False,
+        crash_on_ticket: bool = False,
+    ):
         now = current_time or datetime.now()
         msg_id = msg["message_id"]
 
@@ -331,42 +408,51 @@ class SuperManagerAgent:
         job_record = jobs[job_id]
         supervisor = job_record["assigned_supervisor"]
 
-        # Deterministic completion verification: Close ONLY when tracker has SAVED + record_id
-        if job_record["status"] == "SAVED" and job_record.get("record_id"):
+        decision, reason = self._verify_proof(job_id, job_record)
+
+        if decision == "PENDING_REVIEW":
+            state["status"] = "PENDING_REVIEW"
+            state["notes"] = reason
+            self.store.save_job_state(state)
+            self.store.mark_message_processed(msg_id)
+            print(f"  -> [HOLD] {job_id} set to PENDING_REVIEW ({reason})")
+            return
+
+        if decision == "CLOSED":
             state["status"] = "CLOSED"
-            state["notes"] = f"Verified saved record {job_record['record_id']}."
+            state["notes"] = reason
             self.store.save_job_state(state)
             self.store.mark_message_processed(msg_id)
             print(f"  -> [CLOSED] {job_id} verified in tracker ({job_record['record_id']}). No reminder needed.")
             return
 
-        # Supervisor claimed "done", but tracker does NOT show a saved record
+        # Supervisor claimed "done", but proof is missing / stale / partial quantity
         if parsed["claimed_done"]:
             if not state["first_claim_ts"]:
                 state["first_claim_ts"] = msg["timestamp"]
 
             state["status"] = "OPEN_AWAITING_PROOF"
 
-            # Enforce ONE follow-up per job
+            # Enforce ONE follow-up per job (with mock-service idempotency_key guard)
             if state["followup_sent"] == 0:
-                self._send_teams_followup(supervisor, job_id, "Tracker status is still IN_PROGRESS")
+                self._send_teams_followup(supervisor, job_id, reason, crash_after_save=crash_on_followup)
                 state["followup_sent"] = 1
             else:
                 print(f"  -> [DUPLICATE GUARD] Follow-up already sent for {job_id}; skipping second reminder.")
 
-            # Enforce deadline check & ONE ticket per job
+            # Enforce deadline check & ONE ticket per job (with mock-service idempotency_key guard)
             claim_dt = datetime.fromisoformat(state["first_claim_ts"])
             elapsed_mins = (now - claim_dt).total_seconds() / 60.0
             if elapsed_mins > self.deadline_minutes:
                 if state["ticket_created"] == 0:
-                    tkt = self._create_ticket(supervisor, job_id)
+                    tkt = self._create_ticket(supervisor, job_id, crash_after_save=crash_on_ticket)
                     state["ticket_created"] = 1
                     state["ticket_id"] = tkt
                     state["notes"] = f"Proof missing past {self.deadline_minutes}m deadline; escalated via {tkt}."
                 else:
                     print(f"  -> [DUPLICATE GUARD] Ticket {state['ticket_id']} already exists for {job_id}.")
             else:
-                state["notes"] = f"Awaiting saved tracker proof ({int(elapsed_mins)}m / {self.deadline_minutes}m deadline)."
+                state["notes"] = f"Awaiting valid tracker proof ({int(elapsed_mins)}m / {self.deadline_minutes}m deadline). {reason}"
 
             self.store.save_job_state(state)
 
@@ -390,12 +476,18 @@ class SuperManagerAgent:
 
             rec = jobs[job_id]
             supervisor = rec["assigned_supervisor"]
+            decision, reason = self._verify_proof(job_id, rec)
 
-            if rec["status"] == "SAVED" and rec.get("record_id"):
+            if decision == "PENDING_REVIEW":
+                state["status"] = "PENDING_REVIEW"
+                state["notes"] = reason
+                self.store.save_job_state(state)
+                print(f"[RECHECK] {job_id} -> PENDING_REVIEW ({reason})")
+            elif decision == "CLOSED":
                 state["status"] = "CLOSED"
                 state["notes"] = f"Closed after tracker verification ({rec['record_id']})."
                 self.store.save_job_state(state)
-                print(f"[RECHECK] {job_id} now has saved record {rec['record_id']} -> CLOSED.")
+                print(f"[RECHECK] {job_id} now has valid saved record {rec['record_id']} -> CLOSED.")
             elif state["first_claim_ts"]:
                 claim_dt = datetime.fromisoformat(state["first_claim_ts"])
                 elapsed_mins = (now - claim_dt).total_seconds() / 60.0

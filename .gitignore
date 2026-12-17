@@ -4,3 +4,4 @@ mock_teams_outbox.json
 mock_tickets.json
 __pycache__/
 *.pyc
+retest_data/
